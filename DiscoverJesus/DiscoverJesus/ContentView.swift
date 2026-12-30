@@ -9,15 +9,35 @@ struct PageSummary: Decodable, Identifiable, Hashable {
     var id: UUID { publicId }
 }
 
-private enum ReaderAPI {
-    static let baseURL = URL(string: "http://localhost:5187/api/content/pages")!
+enum ReaderAPI {
+    static let baseURL = configuredBaseURL(
+        from: Bundle.main.object(forInfoDictionaryKey: "ReaderAPIBaseURL")
+    )
     static let locale = URLQueryItem(name: "locale", value: "en-US")
 
-    static func pagesURL() -> URL {
+    static func configuredBaseURL(from value: Any?) -> URL? {
+        guard let value = value as? String else { return nil }
+        let trimmedValue = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedValue.isEmpty,
+              let url = URL(string: trimmedValue),
+              let scheme = url.scheme?.lowercased(),
+              let host = url.host?.lowercased(),
+              url.user == nil,
+              url.password == nil,
+              url.query == nil,
+              url.fragment == nil,
+              scheme == "https" || (scheme == "http" && host == "localhost") else {
+            return nil
+        }
+
+        return url
+    }
+
+    static func pagesURL(baseURL: URL) -> URL {
         baseURL.appending(queryItems: [locale])
     }
 
-    static func pageURL(_ id: UUID) -> URL {
+    static func pageURL(_ id: UUID, baseURL: URL) -> URL {
         baseURL.appending(path: id.uuidString).appending(queryItems: [locale])
     }
 }
@@ -104,8 +124,16 @@ final class PagesViewModel: ObservableObject {
         isLoading = true
         errorMessage = nil
 
+        guard let baseURL = ReaderAPI.baseURL else {
+            errorMessage = "The API URL is not configured for this build."
+            isLoading = false
+            return
+        }
+
         do {
-            let (data, response) = try await URLSession.shared.data(from: ReaderAPI.pagesURL())
+            let (data, response) = try await URLSession.shared.data(
+                from: ReaderAPI.pagesURL(baseURL: baseURL)
+            )
             guard let httpResponse = response as? HTTPURLResponse,
                   200 ..< 300 ~= httpResponse.statusCode else {
                 errorMessage = "Backend returned an unexpected response."
@@ -124,6 +152,9 @@ final class PagesViewModel: ObservableObject {
 
 struct ContentView: View {
     @StateObject private var viewModel = PagesViewModel()
+    #if DEBUG && os(iOS)
+    @StateObject private var registrationViewModel = RegistrationViewModel()
+    #endif
 
     var body: some View {
         NavigationStack {
@@ -155,6 +186,13 @@ struct ContentView: View {
             }
             .navigationTitle("Discover Jesus")
             .toolbar {
+                #if DEBUG && os(iOS)
+                ToolbarItem(placement: .topBarLeading) {
+                    NavigationLink("Register Preview") {
+                        RegistrationView(model: registrationViewModel)
+                    }
+                }
+                #endif
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Reload") {
                         Task { await viewModel.loadPages() }
@@ -183,8 +221,9 @@ struct PageJSONView: View {
     @State private var errorMessage: String?
     @State private var failedRequestURL: String?
 
-    private var endpoint: URL {
-        ReaderAPI.pageURL(page.publicId)
+    private var endpoint: URL? {
+        guard let baseURL = ReaderAPI.baseURL else { return nil }
+        return ReaderAPI.pageURL(page.publicId, baseURL: baseURL)
     }
 
     var body: some View {
@@ -535,6 +574,11 @@ struct PageJSONView: View {
         renderedPage = nil
 
         defer { isLoading = false }
+
+        guard let endpoint else {
+            errorMessage = "The API URL is not configured for this build."
+            return
+        }
 
         let result = await loader.load(from: endpoint)
         jsonText = result.jsonText
