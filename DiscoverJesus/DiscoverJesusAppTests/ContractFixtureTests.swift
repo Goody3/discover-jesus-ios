@@ -12,6 +12,36 @@ final class ContractFixtureTests: XCTestCase {
         return try Data(contentsOf: url)
     }
 
+    func testReaderAPIUsesConfiguredBaseURLForListAndLocalizedDetail() throws {
+        let baseURL = try XCTUnwrap(
+            ReaderAPI.configuredBaseURL(
+                from: "https://api-dev.onebreathpeople.com/api/content/pages"
+            )
+        )
+        let pageID = UUID(uuidString: "33333333-3333-3333-3333-333333333333")!
+
+        XCTAssertEqual(
+            ReaderAPI.pagesURL(baseURL: baseURL).absoluteString,
+            "https://api-dev.onebreathpeople.com/api/content/pages?locale=en-US"
+        )
+        XCTAssertEqual(
+            ReaderAPI.pageURL(pageID, baseURL: baseURL).absoluteString,
+            "https://api-dev.onebreathpeople.com/api/content/pages/33333333-3333-3333-3333-333333333333?locale=en-US"
+        )
+    }
+
+    func testReaderAPIRejectsMissingInvalidAndInsecureRemoteBaseURLs() {
+        XCTAssertNil(ReaderAPI.configuredBaseURL(from: nil))
+        XCTAssertNil(ReaderAPI.configuredBaseURL(from: ""))
+        XCTAssertNil(ReaderAPI.configuredBaseURL(from: "not a URL"))
+        XCTAssertNil(ReaderAPI.configuredBaseURL(from: "http://api.example.com/api/content/pages"))
+        XCTAssertNil(
+            ReaderAPI.configuredBaseURL(
+                from: "https://user:password@api.example.com/api/content/pages"
+            )
+        )
+    }
+
     func testPageSummariesDecodeBackendContractFields() throws {
         let pages = try JSONDecoder().decode([PageSummary].self, from: fixture("page-summaries"))
         XCTAssertEqual(pages.count, 2)
